@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+ <meta charset="UTF-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+ <title>popolo4kam</title>
+ <script src="https://telegram.org/js/telegram-web-app.js"></script>
+ <style>
+   :root {
+     --bg: var(--tg-theme-bg-color, #111318);
+     --card: var(--tg-theme-secondary-bg-color, #1b1f28);
+     --text: var(--tg-theme-text-color, #f4f6fb);
+     --muted: var(--tg-theme-hint-color, #95a0b5);
+     --accent: var(--tg-theme-button-color, #5b8cff);
+     --accent-text: var(--tg-theme-button-text-color, #ffffff);
+     --border: rgba(149, 160, 181, 0.22);
+     --danger: #ef5350;
+   }
+   * { box-sizing: border-box; }
+   body {
+     margin: 0;
+     padding: calc(14px + env(safe-area-inset-top)) 14px calc(88px + env(safe-area-inset-bottom));
+     background: var(--bg);
+     color: var(--text);
+     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+     line-height: 1.4;
+   }
+   header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+   .brand { font-size: 22px; font-weight: 800; }
+   .brand span { color: var(--accent); }
+   .sub { font-size: 12px; color: var(--muted); }
+   .panel, .item {
+     background: var(--card);
+     border: 1px solid var(--border);
+     border-radius: 14px;
+     padding: 12px;
+     margin-bottom: 10px;
+   }
+   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+   input.field, textarea {
+     width: 100%;
+     background: var(--bg);
+     color: var(--text);
+     border: 1px solid var(--border);
+     border-radius: 10px;
+     padding: 9px 11px;
+     font: inherit;
+     font-size: 14px;
+     margin-top: 8px;
+   }
+   textarea { resize: vertical; min-height: 56px; }
+   button, .file-btn {
+     border: 0;
+     border-radius: 10px;
+     padding: 9px 13px;
+     font: inherit;
+     font-size: 14px;
+     font-weight: 600;
+     cursor: pointer;
+     display: inline-flex;
+     align-items: center;
+     gap: 6px;
+     background: var(--accent);
+     color: var(--accent-text);
+   }
+   .secondary { background: var(--bg); color: var(--text); border: 1px solid var(--border); }
+   .danger { background: transparent; color: var(--danger); border: 1px solid rgba(239, 83, 80, 0.35); padding: 5px 9px; font-size: 12px; }
+   .recording { background: var(--danger); color: #fff; }
+   .chips, .tag-list { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+   .chip { padding: 5px 10px; border-radius: 999px; font-size: 12px; background: var(--card); color: var(--muted); border: 1px solid var(--border); }
+   .chip.active { background: var(--accent); color: var(--accent-text); border-color: transparent; }
+   .item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+   .item-title { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+   .note { font-size: 13px; color: var(--muted); margin: 4px 0 8px; white-space: pre-wrap; }
+   .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+   audio { width: 100%; height: 36px; }
+   .bar {
+     position: fixed;
+     left: 12px;
+     right: 12px;
+     bottom: calc(12px + env(safe-area-inset-bottom));
+     background: var(--card);
+     border: 1px solid var(--border);
+     border-radius: 14px;
+     padding: 10px 12px;
+     display: flex;
+     align-items: center;
+     justify-content: space-between;
+     gap: 8px;
+   }
+   .status { font-size: 12px; color: var(--muted); margin-top: 6px; }
+ </style>
+</head>
+<body>
+ <header>
+   <div>
+     <div class="brand">popolo<span>4</span>kam</div>
+     <div class="sub">Идеи и черновики — по полочкам</div>
+   </div>
+   <button class="secondary" id="supportBtn" type="button">⭐ Поддержать</button>
+ </header>
+
+ <section class="panel">
+   <div class="row">
+     <button id="recBtn" type="button">● Записать</button>
+     <label class="file-btn secondary">
+       + Файл
+       <input id="fileInput" type="file" accept="audio/*" hidden />
+     </label>
+     <span id="recTimer" class="sub"></span>
+   </div>
+   <input id="titleInput" class="field" type="text" placeholder="Название (например: припев под гитару)" />
+   <input id="tagsInput" class="field" type="text" placeholder="Полочки через запятую: припев, 120 bpm, хук" />
+   <textarea id="noteInput" placeholder="Короткая заметка или строчка..."></textarea>
+   <div id="status" class="status">Черновики хранятся на устройстве.</div>
+ </section>
+
+ <div id="shelfFilters" class="chips"></div>
+ <main id="list"></main>
+
+ <div class="bar">
+   <span id="selectedInfo" class="sub">Отметь 2+ куска для склейки</span>
+   <button id="mergeBtn" type="button" disabled>Склеить WAV</button>
+ </div>
+
+ <script>
+   const tg = window.Telegram && window.Telegram.WebApp;
+   if (tg) {
+     tg.ready();
+     tg.expand();
+   }
+
+   const DB_NAME = "popolo4kam_db";
+   const STORE = "clips";
+   const SUPPORT_URL = "https://t.me/popolo4kam_bot";
+
+   let db = null;
+   let clips = [];
+   let activeShelf = "Все";
+   const selected = new Set();
+   let recorder = null;
+   let chunks = [];
+   let timerId = null;
+   let startedAt = 0;
+
+   const el = id => document.getElementById(id);
+   const recBtn = el("recBtn");
+   const recTimer = el("recTimer");
+   const fileInput = el("fileInput");
+   const titleInput = el("titleInput");
+   const tagsInput = el("tagsInput");
+   const noteInput = el("noteInput");
+   const statusEl = el("status");
+   const shelfFilters = el("shelfFilters");
+   const listEl = el("list");
+   const selectedInfo = el("selectedInfo");
+   const mergeBtn = el("mergeBtn");
+
+   el("supportBtn").onclick = () => {
+     if (tg && tg.openTelegramLink) tg.openTelegramLink(SUPPORT_URL);
+     else window.open(SUPPORT_URL, "_blank");
+   };
+
+   function openDb() {
+     return new Promise((resolve, reject) => {
+       const req = indexedDB.open(DB_NAME, 1);
+       req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
+       req.onsuccess = () => resolve(req.result);
+       req.onerror = () => reject(req.error);
+     });
+   }
+
+   function runTx(mode, action) {
+     return new Promise((resolve, reject) => {
+       const tx = db.transaction(STORE, mode);
+       const req = action(tx.objectStore(STORE));
+       tx.oncomplete = () => resolve(req ? req.result : undefined);
+       tx.onerror = () => reject(tx.error);
+     });
+   }
+
+   function parseTags(raw) {
+     return Array.from(new Set(raw.split(",").map(s => s.trim()).filter(Boolean)));
+   }
+
+   async function saveBlob(blob, fallbackTitle) {
+     const tags = parseTags(tagsInput.value);
+     const clip = {
+       id: Date.now() + "_" + Math.random().toString(36).slice(2, 7),
+       title: titleInput.value.trim() || fallbackTitle,
+       note: noteInput.value.trim(),
+       tags: tags.length ? tags : ["без полочки"],
+       blob: blob,
+       createdAt: Date.now()
+     };
+     await runTx("readwrite", store => store.put(clip));
+     titleInput.value = "";
+     noteInput.value = "";
+     statusEl.textContent = "Сохранено: " + clip.tags.join(", ");
+     if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred("success");
+     await refresh();
+   }
+
+   recBtn.onclick = async () => {
+     if (recorder && recorder.state === "recording") {
+       recorder.stop();
+       return;
+     }
+     try {
+       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+       chunks = [];
+       recorder = new MediaRecorder(stream);
+       recorder.ondataavailable = e => {
+         if (e.data && e.data.size) chunks.push(e.data);
+       };
+       recorder.onstop = async () => {
+         clearInterval(timerId);
+         recTimer.textContent = "";
+         recBtn.textContent = "● Записать";
+         recBtn.classList.remove("recording");
+         stream.getTracks().forEach(t => t.stop());
+         const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+         const now = new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+         await saveBlob(blob, "Запись " + now);
+       };
+       recorder.start();
+       startedAt = Date.now();
+       recBtn.textContent = "■ Стоп";
+       recBtn.classList.add("recording");
+       timerId = setInterval(() => {
+         const sec = Math.floor((Date.now() - startedAt) / 1000);
+         recTimer.textContent = Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+       }, 250);
+     } catch (err) {
+       statusEl.textContent = "Нет доступа к микрофону — загрузи аудиофайл.";
+     }
+   };
+
+   fileInput.onchange = async () => {
+     const file = fileInput.files && fileInput.files[0];
+     if (!file) return;
+     await saveBlob(file, file.name.replace(/\.[^.]+$/, ""));
+     fileInput.value = "";
+   };
+
+   function encodeWav(buffers, sampleRate) {
+     const total = buffers.reduce((sum, b) => sum + b.length, 0);
+     const out = new ArrayBuffer(44 + total * 2);
+     const view = new DataView(out);
+     const write = (off, str) => {
+       for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+     };
+     write(0, "RIFF");
+     view.setUint32(4, 36 + total * 2, true);
+     write(8, "WAVE");
+     write(12, "fmt ");
+     view.setUint32(16, 16, true);
+     view.setUint16(20, 1, true);
+     view.setUint16(22, 1, true);
+     view.setUint32(24, sampleRate, true);
+     view.setUint32(28, sampleRate * 2, true);
+     view.setUint16(32, 2, true);
+     view.setUint16(34, 16, true);
+     write(36, "data");
+     view.setUint32(40, total * 2, true);
+     let offset = 44;
+     for (const buf of buffers) {
+       for (let i = 0; i < buf.length; i++, offset += 2) {
+         const s = Math.max(-1, Math.min(1, buf[i]));
+         view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+       }
+     }
+     return new Blob([out], { type: "audio/wav" });
+   }
+
+   mergeBtn.onclick = async () => {
+     const picked = clips.filter(c => selected.has(c.id)).reverse();
+     if (picked.length < 2) return;
+     mergeBtn.disabled = true;
+     statusEl.textContent = "Склеиваю...";
+     try {
+       const AudioCtx = window.AudioContext || window.webkitAudioContext;
+       const ctx = new AudioCtx();
+       const decoded = [];
+       for (const item of picked) {
+         decoded.push(await ctx.decodeAudioData(await item.blob.arrayBuffer()));
+       }
+       const wav = encodeWav(decoded.map(b => b.getChannelData(0)), decoded[0].sampleRate);
+       await saveBlob(wav, "Склейка (" + picked.length + ")");
+       selected.clear();
+       updateBar();
+       await ctx.close();
+     } catch (err) {
+       statusEl.textContent = "Не удалось склеить один из файлов.";
+       updateBar();
+     }
+   };
+
+   function updateBar() {
+     const n = selected.size;
+     selectedInfo.textContent = n ? "Выбрано: " + n : "Отметь 2+ куска для склейки";
+     mergeBtn.disabled = n < 2;
+   }
+
+   function render() {
+     const shelves = ["Все"].concat(Array.from(new Set(clips.flatMap(c => c.tags))));
+     if (!shelves.includes(activeShelf)) activeShelf = "Все";
+
+     shelfFilters.innerHTML = "";
+     shelves.forEach(name => {
+       const b = document.createElement("button");
+       b.type = "button";
+       b.className = "chip" + (name === activeShelf ? " active" : "");
+       b.textContent = name;
+       b.onclick = () => {
+         activeShelf = name;
+         render();
+       };
+       shelfFilters.appendChild(b);
+     });
+
+     const visible = activeShelf === "Все" ? clips : clips.filter(c => c.tags.includes(activeShelf));
+     listEl.innerHTML = "";
+
+     if (!visible.length) {
+       const empty = document.createElement("div");
+       empty.className = "panel sub";
+       empty.textContent = "На этой полочке пока пусто — запиши голос или загрузи файл.";
+       listEl.appendChild(empty);
+       return;
+     }
+
+     visible.forEach(clip => {
+       const card = document.createElement("div");
+       card.className = "item";
+
+       const head = document.createElement("div");
+       head.className = "item-head";
+
+       const label = document.createElement("label");
+       label.className = "item-title";
+       const cb = document.createElement("input");
+       cb.type = "checkbox";
+       cb.checked = selected.has(clip.id);
+       cb.onchange = () => {
+         if (cb.checked) selected.add(clip.id);
+         else selected.delete(clip.id);
+         updateBar();
+       };
+       const title = document.createElement("span");
+       title.textContent = clip.title;
+       label.append(cb, title);
+
+       const del = document.createElement("button");
+       del.type = "button";
+       del.className = "danger";
+       del.textContent = "Удалить";
+       del.onclick = async () => {
+         selected.delete(clip.id);
+         await runTx("readwrite", store => store.delete(clip.id));
+         await refresh();
+       };
+
+       head.append(label, del);
+       card.appendChild(head);
+
+       if (clip.note) {
+         const note = document.createElement("div");
+         note.className = "note";
+         note.textContent = clip.note;
+         card.appendChild(note);
+       }
+
+       const tags = document.createElement("div");
+       tags.className = "tag-list";
+       clip.tags.forEach(t => {
+         const span = document.createElement("span");
+         span.className = "tag";
+         span.textContent = t;
+         tags.appendChild(span);
+       });
+       card.appendChild(tags);
+
+       const audio = document.createElement("audio");
+       audio.controls = true;
+       audio.src = URL.createObjectURL(clip.blob);
+       card.appendChild(audio);
+
+       listEl.appendChild(card);
+     });
+   }
+
+   async function refresh() {
+     const all = await runTx("readonly", store => store.getAll());
+     clips = (all || []).sort((a, b) => b.createdAt - a.createdAt);
+     updateBar();
+     render();
+   }
+
+   openDb().then(instance => {
+     db = instance;
+     return refresh();
+   });
+ </script>
+</body>
+</html>
